@@ -802,6 +802,7 @@
     </div>
 
     <div class="result-actions">
+      <button class="secondary-btn" id="btn-copy-result" onclick="copyResultSummary(this)">📋 結果をコピー</button>
       <button class="secondary-btn" id="btn-back-portal" onclick="backToPortal()">科目選択へ戻る</button>
       <button class="primary-btn" id="btn-retry" onclick="retryQuiz()">同じ設定で再挑戦</button>
     </div>
@@ -935,6 +936,7 @@
       <!-- 動的挿入 -->
     </div>
     <div style="text-align: right; margin-top: 16px; border-top: 1px solid var(--border); padding-top: 16px;">
+      <button class="secondary-btn" id="btn-copy-detail" style="padding: 10px 24px; font-size: 14px; margin-right: 8px; display: none;" onclick="copyDetailSummary(this)">📋 結果をコピー</button>
       <button class="secondary-btn" style="padding: 10px 24px; font-size: 14px;" onclick="closeDetailModal()">閉じる</button>
     </div>
   </div>
@@ -1176,6 +1178,7 @@
   // 追加: トップページから得点記録一覧を開く処理
   function openHistoryModalFromPortal() {
     const history = loadHistory();
+    setCopyButtonVisible("btn-copy-detail", false);
     document.getElementById("detail-modal-subject").textContent = "直近の得点記録一覧";
     document.getElementById("detail-modal-date").textContent = "最大10件の履歴を表示（行をタップして詳細確認）";
 
@@ -1226,6 +1229,8 @@
     const history = loadHistory();
     const record = history[idx];
     if (!record) return;
+    currentDetailIdx = idx;
+    setCopyButtonVisible("btn-copy-detail", true);
 
     document.getElementById("detail-modal-subject").textContent = record.subjectLabel + " の詳細結果";
     document.getElementById("detail-modal-date").textContent = "実施日時: " + record.date + " | 正解率: " + record.pct + "% (" + record.correct + " / " + record.total + "問)";
@@ -1274,6 +1279,76 @@
 
   function closeDetailModal() {
     document.getElementById("detail-modal").style.display = "none";
+  }
+
+  // ===== 結果コピー機能 =====
+  let currentResultRecord = null;  // 結果画面に表示中の記録
+  let currentDetailIdx = null;     // 詳細モーダルで表示中の履歴インデックス
+
+  function setCopyButtonVisible(id, visible) {
+    const btn = document.getElementById(id);
+    if (btn) btn.style.display = visible ? "" : "none";
+  }
+
+  // 記録からコピー用テキストを生成（教科・単元・正答率・正答数・問題数）
+  function buildSummaryText(r) {
+    const lines = [
+      "【○×演習 学習結果】",
+      `日時: ${r.date}`,
+      `教科: ${r.subjectLabel}`
+    ];
+    if (Array.isArray(r.units) && r.units.length > 0) {
+      lines.push(`単元: ${r.units.join("、")}`);
+    }
+    lines.push(
+      `正答率: ${r.pct}%`,
+      `正答数: ${r.correct}問`,
+      `問題数: ${r.total}問`
+    );
+    return lines.join("\n");
+  }
+
+  async function copyTextToClipboard(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // ボタン表示を一時的に切り替えてコピー結果を知らせる
+  async function copyRecordWithFeedback(record, btn) {
+    if (!record) return;
+    const original = btn.dataset.label || btn.textContent;
+    btn.dataset.label = original;
+    const ok = await copyTextToClipboard(buildSummaryText(record));
+    btn.textContent = ok ? "✅ コピーしました" : "⚠️ コピーに失敗しました";
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => { btn.textContent = original; }, 1800);
+  }
+
+  function copyResultSummary(btn) {
+    copyRecordWithFeedback(currentResultRecord, btn);
+  }
+
+  function copyDetailSummary(btn) {
+    const record = currentDetailIdx !== null ? loadHistory()[currentDetailIdx] : null;
+    copyRecordWithFeedback(record, btn);
   }
 
   function escapeHtml(str) {
@@ -1450,6 +1525,7 @@
 
   function showMessageBox(msg) {
     const modal = document.getElementById("detail-modal");
+    setCopyButtonVisible("btn-copy-detail", false);
     document.getElementById("detail-modal-subject").textContent = "お知らせ";
     document.getElementById("detail-modal-date").textContent = "";
     const content = document.getElementById("detail-modal-content");
@@ -1702,6 +1778,7 @@
     document.getElementById("quiz-screen").classList.remove("active");
     document.getElementById("result-screen").classList.add("active");
     document.getElementById("history-panel").style.display = "none";
+    setCopyButtonVisible("btn-copy-result", false);
     document.getElementById("vs-result-details").style.display = "block";
 
     document.getElementById("result-mode-title").textContent = "⚔️ 対戦結果 ⚔️";
@@ -1847,14 +1924,19 @@
     document.getElementById("result-sub").textContent = sub;
 
     const subjectLabel = document.querySelector(`#subject-selector [data-subject="${selectedSubject}"]`)?.textContent || selectedSubject;
-    saveHistoryRecord({
+    const hasUnitInfo = Array.isArray(masterQuestionsAll) && masterQuestionsAll.some(q => q && q.s);
+    const record = {
       date: new Date().toLocaleString("ja-JP", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }),
       subjectLabel: subjectLabel,
+      units: hasUnitInfo ? [...selectedUnits] : [],
       correct: correctCount,
       total: testPool.length,
       pct: pct,
-      wrongQuestions: [...sessionWrongQuestions] 
-    });
+      wrongQuestions: [...sessionWrongQuestions]
+    };
+    saveHistoryRecord(record);
+    currentResultRecord = record;
+    setCopyButtonVisible("btn-copy-result", true);
     renderHistory();
   }
 
