@@ -1357,6 +1357,27 @@
     }[m]));
   }
 
+  // ===== 穴埋め枠の展開 =====
+  // 問題文中の {正解|誤答1|誤答2} を、出題のたびにランダムに展開して通常の {q, a, ex, s} 形式に変換する。
+  // 先頭が正解。50%で正解を入れて「○」、50%で誤答のどれかを入れて「×」にする。
+  // 枠を含まない従来形式の問題は何も変更せずそのまま返す。
+  const SLOT_RE = /\{([^{}|]+(?:\|[^{}|]+)+)\}/;
+
+  function expandQuestion(item) {
+    const m = item && typeof item.q === "string" ? item.q.match(SLOT_RE) : null;
+    if (!m) return item;
+    const [correct, ...wrongs] = m[1].split("|");
+    const makeTrue = Math.random() < 0.5;
+    const shown = makeTrue ? correct : wrongs[Math.floor(Math.random() * wrongs.length)];
+    const base = item.ex || "解説はありません。";
+    return {
+      ...item,
+      q: item.q.replace(SLOT_RE, shown),
+      a: makeTrue ? "○" : "×",
+      ex: makeTrue ? base : `正しくは「${item.q.replace(SLOT_RE, correct)}」　${base}`
+    };
+  }
+
   function setupSelector(containerId, dataKey, callback) {
     const container = document.getElementById(containerId);
     if (!container) return; 
@@ -1550,6 +1571,7 @@
       }
     }
 
+    pool = pool.map(expandQuestion);   // 枠を展開（再挑戦のたびに再抽選）
     testPool = pool;
     currentIdx = 0;
     correctCount = 0;
@@ -1666,7 +1688,7 @@
       [poolP1[i], poolP1[j]] = [poolP1[j], poolP1[i]];
     }
 
-    poolP1 = poolP1.slice(0, 10);
+    poolP1 = poolP1.slice(0, 10).map(expandQuestion);   // 枠を展開（P2は同じ内容を使うので展開後にコピー）
     let poolP2 = [...poolP1];
 
     const subjectText = document.querySelector(`#subject-selector [data-subject="${selectedSubject}"]`).textContent;
